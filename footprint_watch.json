@@ -1,0 +1,88 @@
+{
+  "schema": "footprint.3",
+  "periods_s": {
+    "procs": 5,
+    "system": 5,
+    "context": 15,
+    "power": 60,
+    "libs": 60,
+    "stages": 2,
+    "stalls": 5,
+    "calls": 30,
+    "collector": 5,
+    "first_token": 15
+  },
+  "pressure": {
+    "fast_period_s": 1,
+    "pageins_per_s": 200,
+    "level_above": 1
+  },
+  "timeouts_s": {
+    "command": 8,
+    "collector": 20
+  },
+  "faults": {
+    "backoff_factor": 2,
+    "backoff_max_s": 300,
+    "report_every": 10
+  },
+  "tail": {
+    "max_bytes_per_tick": 4194304
+  },
+  "context_top": 8,
+  "roles": {
+    "kernel": "unified_supervisor\\.py",
+    "ov_engine": "ouroboros_battle_test\\.py",
+    "ov_cockpit": "(^|/)ov(\\s|$)|cli\\.ov(\\s|$)",
+    "aegis": "ouroboros\\.aegis\\.daemon",
+    "sentinel": "sentinel_daemon",
+    "audiod": "jarvis-audiod",
+    "hands_worker": "cgevent_worker",
+    "desktop_watcher": "desktop_watcher",
+    "ollama": "(^|/)ollama(\\s|$)"
+  },
+  "library_families": {
+    "torch": "/torch/|libtorch|libc10",
+    "transformers": "/transformers/|/tokenizers/",
+    "numpy": "/numpy/",
+    "scipy": "/scipy/",
+    "sklearn": "/sklearn/",
+    "librosa_numba": "/librosa/|/numba/|/llvmlite/",
+    "onnxruntime": "onnxruntime",
+    "fastembed": "/fastembed/",
+    "coreml": "/coremltools/|CoreML\\.framework",
+    "sentencepiece": "sentencepiece",
+    "pyobjc": "/objc/|/pyobjc|_objc\\.",
+    "sqlalchemy_db": "/sqlalchemy/|/asyncpg/",
+    "model_weights": "\\.(mlmodelc|mlpackage|onnx|safetensors|gguf|bin|pt|ckpt)(/|$)"
+  },
+  "paths": {
+    "log_dir": "~/Library/Logs/JARVIS",
+    "kernel_log_glob": "supervisor-*.log",
+    "stall_logs": {
+      "kernel": "loop-stalls.log",
+      "ov": "ov-loop-stalls.log"
+    },
+    "ov_debug_glob": "~/Trinity AI/jarvis/.ouroboros/sessions/bt-*/debug.log",
+    "spend_ledger": "~/.jarvis/spend/ledger.db",
+    "out_dir": "~/.jarvis/footprint",
+    "disk": "~",
+    "gc_log": "gc-pauses.jsonl",
+    "first_token_state": "~/Trinity AI/jarvis/.jarvis/dw_ttft_observer.json"
+  },
+  "patterns": {
+    "stage": [
+      "\\[Kernel\\] Phase (?P<name>-?[0-9.]+: [^(]{1,60})",
+      "Zone (?P<name>[0-9.]+ \\| [^\\n]{1,60})$",
+      "\\[CHECKPOINT\\] Checkpoint '(?P<name>[a-z0-9_]{1,60})' reached",
+      "memory_budget_broker\\s+Phase transition: (?P<name>[A-Z_]+ -> [A-Z_]+)"
+    ],
+    "stall": "STALL DUMP .*loop wedged (?P<seconds>[0-9.]+)s",
+    "lag": "\\[ControlPlaneStarvation\\] lag_ms=(?P<ms>[0-9.]+)",
+    "stall_collector": "^held: gc: (?P<what>[^\\n]{1,160})$"
+  },
+  "unavailable": {
+    "first_token_coverage": "first-token times are the ones JARVIS's own observer keeps (a rolling window per model, one file shared by the kernel and O+V); a burst larger than the window between two reads can lose samples"
+  },
+  "gap_factor": 4
+}

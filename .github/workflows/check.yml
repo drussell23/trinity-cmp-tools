@@ -1,0 +1,46 @@
+name: check
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  # The whole suite, unmodified: a mutant can only be judged against a suite that passes.
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11.10"
+          cache: pip
+      - run: python -m pip install -q -r requirements.txt
+      - run: git config --global user.email ci@localhost && git config --global user.name ci
+      - run: python -m pytest tests test_footprint_watch.py -q -p no:cacheprovider --timeout=600
+  mutants:
+    needs: suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11.10"
+          cache: pip
+      - run: python -m pip install -q -r requirements.txt
+      - run: git config --global user.email ci@localhost && git config --global user.name ci
+      - run: SHARD="${{ matrix.shard }}/15" python mutants.py "$PWD"
