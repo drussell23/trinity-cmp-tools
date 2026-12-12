@@ -43,6 +43,7 @@ def test_a_change_a_judged_file_rests_on_makes_it_stale_and_names_the_file(world
     ok, why = judge(tmp, base, run)
     assert not ok and any(line.startswith("tests/test_ok.py: ") for line in why)
     assert not any(line.startswith("tests/test_pre.py") for line in why)
+    assert not any("did not judge" in line for line in why)              # the run judged it: only reached, never unseen
 
 
 def test_a_test_main_added_that_the_run_never_judged_makes_it_stale(world):
@@ -260,3 +261,39 @@ def test_a_record_missing_part_of_its_footprint_cannot_be_judged(world):
     snap, span = _range_at_main(world, {"data/table.csv": "a,b\n"})
     partial = {"file": "tests/test_ok.py", **{k: v for k, v in _footprint().items() if k != "kinds"}, "base_reach": _footprint()}
     assert current.assess(span, snap, [partial]) == ({}, {"tests/test_ok.py": "no branch footprint was recorded"})
+
+
+def test_a_file_sizing_picks_is_judged_reached_even_without_a_footprint(world):
+    """Sizing the range is enough to know: no footprint is needed, so the file is never filed as unjudgeable."""
+    snap, span = _range_at_main(world, {"tests/test_ok.py": "def test_a():\n    assert 1\n"})
+    bare = {"file": "tests/test_ok.py"}
+    assert current.assess(span, snap, [bare]) == ({"tests/test_ok.py": "sizing the range picks it"}, {})
+
+
+def test_a_record_of_a_file_the_branch_lacks_is_not_judged(world):
+    """A MISSING record ran nothing, so it has nothing for a change to reach and nothing to be unsure of."""
+    snap, span = _range_at_main(world, {"data/table.csv": "a,b\n"})
+    gone = {"file": "tests/test_gone.py", "missing": True, "summary": "MISSING"}
+    assert current.assess(span, snap, [gone]) == ({}, {})
+
+
+def test_main_deleting_a_judged_file_its_footprint_never_listed_reaches_it(world):
+    """A test that failed to import leaves no module of its own in its footprint, and sizing does not pick a test
+    main deleted: the file's own closure is what still sees the change."""
+    tmp, base, branch, run, doc = verified(world)
+    for tree in base:
+        git(tree, "rm", "-q", "tests/test_ok.py")
+        git(tree, "commit", "-q", "-m", "drop a test")
+    snap = reuse.Snapshot(base[0])
+    span = reuse.Range(snap, doc["base_commit"], RULES)
+    assert "tests/test_ok.py" not in span.picked
+    unlisted = {"file": "tests/test_ok.py", **_footprint(), "base_reach": _footprint()}
+    assert current.reached(span, snap, [unlisted]) == {"tests/test_ok.py": "a file it rests on changed (branch)"}
+
+
+def test_a_range_with_no_change_reaches_nothing_and_is_unsure_of_nothing(world):
+    tmp, base, branch, run, doc = verified(world)
+    snap = reuse.Snapshot(base[0])
+    span = reuse.Range(snap, doc["base_commit"], RULES)
+    assert span.changed == []
+    assert current.assess(span, snap, [{"file": "tests/test_ok.py"}]) == ({}, {})

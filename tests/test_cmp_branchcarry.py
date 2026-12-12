@@ -72,6 +72,18 @@ def test_an_earlier_run_that_cannot_stand_carries_nothing_and_says_why(world):
     assert other["branch_side"]["why_not"] == "the earlier run is on another base"
 
 
+def test_branch_trees_that_differ_carry_nothing_and_say_why(world):
+    """A record is carried for the branch's one tree; when its copies hold different trees there is no
+    one tree to carry for, so every file runs."""
+    tmp, base, branch, doc = first_run(world)
+    assert len(branch) > 1
+    commit(branch[0], {"notes/plan.md": "only in one copy\n"})
+    rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr")
+    assert again["branch_side"]["why_not"] == "this run's branch trees do not hold one tree"
+    assert again["branch_side"]["carried"] == 0
+    assert not any("branch_carried" in r for r in records.values())
+
+
 def test_an_audited_file_whose_outcome_changed_voids_the_run(world):
     tmp, base, branch, doc = first_run(world)
     for tree in branch:
@@ -80,3 +92,57 @@ def test_an_audited_file_whose_outcome_changed_voids_the_run(world):
     rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr", rules={**RULES, "audit_sample_ratio": 1.0})
     assert rc == engine.INVALID and not again["valid"] and again["drift"]["file"] == "tests/test_env.py"
     assert again["branch_side"]["carried"] == 0 and again["branch_side"]["ran"] == 4
+
+
+def _edit_records(out, file, change):
+    """Rewrite one earlier record (as an older or damaged run would have kept it)."""
+    path = Path(out, "records.jsonl")
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    path.write_text("".join(json.dumps(change(r) if r["file"] == file else r) + "\n" for r in rows))
+
+
+def test_with_carrying_off_nothing_is_carried_and_it_says_so(world):
+    tmp, base, branch, doc = first_run(world)
+    for tree in branch:
+        commit(tree, {"notes/plan.md": "later\n"})
+    rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr", rules=None)
+    assert again["branch_side"]["carried"] == 0
+    assert again["branch_side"]["why_not"].startswith("carrying is off"), again["branch_side"]
+
+
+def test_a_file_whose_main_footprint_was_never_kept_runs(world):
+    """A change nothing reaches still cannot be judged against a side with no footprint: the file runs."""
+    tmp, base, branch, doc = first_run(world)
+    _edit_records(tmp / "out_pr", "tests/test_pre.py", lambda r: {k: v for k, v in r.items() if k != "base_reach"})
+    for tree in branch:
+        commit(tree, {"notes/plan.md": "later\n"})
+    rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr")
+    assert "branch_carried" not in records["tests/test_pre.py"]
+    assert again["branch_side"]["carried"] == 3 and again["branch_side"]["ran"] == 1
+
+
+def test_a_record_of_a_missing_file_is_never_carried(world):
+    tmp, base, branch, doc = first_run(world)
+    _edit_records(tmp / "out_pr", "tests/test_ok.py",
+                  lambda r: {"file": r["file"], "missing": True, "summary": "MISSING", "branch_tree_id": r.get("branch_tree_id")})
+    for tree in branch:
+        commit(tree, {"notes/plan.md": "later\n"})
+    rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr")
+    assert again["valid"] and "branch_carried" not in records["tests/test_ok.py"]
+    assert again["branch_side"]["carried"] == 3
+
+
+def test_a_whole_policy_reader_runs_when_only_a_comment_changed(world):
+    """No section changed, so no footprint meets the change; the file read the whole policy file, whose bytes
+    did change: only its input digest sees it, and it runs."""
+    tmp, base, branch, go = world
+    policy = "backend/core/ouroboros/governance/brain_selection_policy.yaml"
+    for tree in branch:
+        commit(tree, {policy: "# first\nsome_section:\n  value: 1\n"})
+    tmp, base, branch, doc = first_run((tmp, base, branch, go))
+    _edit_records(tmp / "out_pr", "tests/test_ok.py", lambda r: {**r, "policy": ["*"]})
+    for tree in branch:
+        commit(tree, {policy: "# second\nsome_section:\n  value: 1\n"})
+    rc, again, records = rerun(tmp, base, branch, "pr2", tmp / "out_pr")
+    assert "branch_carried" not in records["tests/test_ok.py"]
+    assert again["branch_side"]["carried"] == 3 and again["branch_side"]["ran"] == 1, again["branch_side"]

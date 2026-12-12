@@ -55,6 +55,9 @@ TESTS = {
     "test_child_reads.py": ("import subprocess, sys\ndef test_x():\n"
                             "    code = \"import backend.core.event_spine; print(open('data/other.yaml').read())\"\n"
                             "    assert 'zeta' in subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout\n"),
+    "test_child_spine.py": ("import subprocess, sys\ndef test_x():\n"
+                            "    code = \"import backend.core.event_spine as s; s.read()\"\n"
+                            "    subprocess.run([sys.executable, '-c', code], check=True)\n"),
     "test_child_handed.py": ("import shutil, subprocess\ndef test_x():\n"
                              "    assert subprocess.run([shutil.which('cat'), 'data/seed.json'], capture_output=True, text=True).stdout == '{}'\n"),
     "test_source_text.py": "from pathlib import Path\ndef test_x():\n    assert 'def section' in Path('backend/core/policy_file.py').read_text()\n",
@@ -156,6 +159,11 @@ def test_a_child_python_process_is_followed_and_its_reads_merged(tree, tmp_path)
     assert seen["children"] == "followed"
     assert "data/other.yaml" in seen["opened"] and "backend/core/event_spine.py" in seen["modules"]
     assert not (tmp_path / "test_child_reads.py.json.children").exists()          # the children's folder is gone
+
+
+def test_a_spine_read_only_a_child_made_marks_the_test_a_spine_reader(tree, tmp_path):
+    seen = probe(tree, "test_child_spine.py", tmp_path)
+    assert seen["children"] == "followed" and seen["spine_reader"] is True
 
 
 def test_a_file_handed_to_a_child_program_is_reached(tree, tmp_path):

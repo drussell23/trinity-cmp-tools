@@ -396,3 +396,32 @@ def test_reading_at_a_commit_gives_what_the_index_gives(world):
     assert sizer.changed_tests(str(root), at[0], {"tests/test_imports_a.py"}) == {"tests/test_imports_a.py"}
     assert sizer.changed_tests(str(root), at[0], set()) == set()
     assert graph.build(str(root), head)["tests/test_imports_a.py"] == graph.build(str(root))["tests/test_imports_a.py"]
+
+
+def test_a_file_name_is_unique_or_shared_at_the_commit_sized_not_in_the_checkout(world):
+    """Sizing a commit reads that commit's files: a name shared only in the checkout is still unique there."""
+    root, head, tests, prof = _with_loader(world)
+    sized = git(root, "rev-parse", "HEAD")
+    write(root, {"backend/other/zones.yaml": "b: 1\n"})
+    git(root, "commit", "-q", "-m", "a second zones.yaml")
+    assert sizer._unique_names(str(root), ["backend/pkg/zones.yaml"]) == set()
+    assert sizer._unique_names(str(root), ["backend/pkg/zones.yaml"], sized) == {"zones.yaml"}
+
+
+def test_the_import_graph_reads_the_same_python_files_from_a_commit_as_from_the_index(world):
+    """The graph of a commit and of a clean checkout of it are one graph: Python files only, either way."""
+    root, head, tests, prof = _with_loader(world)
+    from_index = graph.index_blobs(str(root))
+    from_commit = graph.index_blobs(str(root), git(root, "rev-parse", "HEAD"))
+    assert from_commit == from_index and "backend/pkg/zones.yaml" not in from_commit
+
+
+def test_a_footprint_that_followed_child_processes_is_not_guessed_at_by_name(world):
+    """The name guess stands in for reads the probe could not see; a footprint that followed children saw them."""
+    root, head, tests, prof = _with_loader(world)
+    write(root, {"backend/pkg/zones.yaml": "a: 2\n"})
+    named = sizer.naming(str(root), ["backend/pkg/zones.yaml"], ".")
+    unfollowed = prof["tests/test_gate_user.py"]["reach"]
+    followed = {**unfollowed, "children": "followed"}
+    assert sizer.meets(unfollowed, {"backend/pkg/zones.yaml"}, set(), set(), named) == "a module it loads names a changed file"
+    assert sizer.meets(followed, {"backend/pkg/zones.yaml"}, set(), set(), named) == ""

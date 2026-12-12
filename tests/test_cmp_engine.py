@@ -352,3 +352,10 @@ def test_counted_errors_that_no_line_names_are_unlisted():
     plural = engine.parse("ERROR tests/test_a.py::a\n2 errors in 0.1s", 1, False, "tests/test_a.py")
     assert lone["failures"] == ["UNLISTED tests/test_a.py"]
     assert plural["failures"] == ["ERROR tests/test_a.py::a", "UNLISTED tests/test_a.py"]
+
+
+def test_a_verdicts_key_parts_name_its_thread_caps():
+    """A result run under one set of thread caps does not stand for a run under another."""
+    one = engine.Settings(PY, POLICY).key_parts()
+    two = engine.Settings(PY, {**POLICY, "thread_caps": {"OMP_NUM_THREADS": 2}}).key_parts()
+    assert one != two and one[:3] == two[:3]
