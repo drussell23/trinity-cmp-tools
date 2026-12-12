@@ -110,7 +110,8 @@ def test_a_cached_failure_the_branch_fails_differently_is_settled_live_and_calle
     run, rc, doc = go("second")
     assert doc["changed"] == ["FAILED tests/test_pre.py::test_old"] and doc["pre-existing"] == []
     assert set(doc) == {"job", "base_tree_id", "base_commit", "files", "expected", "valid", "passed", "paired_files", "pre-existing",
-                        "BRANCH-ONLY", "changed", "flake", "main_side", "drift", "branch_tree_id", "branch_why", "key_parts"}
+                        "BRANCH-ONLY", "changed", "flake", "main_side", "drift", "branch_tree_id", "branch_why", "key_parts",
+                        "branch_side"}
     assert rc == 0 and doc["paired_files"] == 1
 
 

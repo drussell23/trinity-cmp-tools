@@ -221,7 +221,9 @@ def test_an_anchor_runs_the_main_side_only_and_records_its_reach_by_commit(world
     kept = profiles.load(Path(tmp, "profiles.json"))
     for f in base_files:
         reach = kept[f]["reach"]
-        assert reach["commit"] == commit and set(reach) == {"commit", *engine.REACH}
+        # The probe followed the test's child processes, and the record says so.
+        assert reach["commit"] == commit and set(reach) == {"commit", *engine.REACH, engine.reuse.FOLLOWED}
+        assert reach[engine.reuse.FOLLOWED] == "followed"
     doc = json.loads(Path(tmp, "out_anchor", "verdict.json").read_text())
     assert doc["valid"] and doc["files"] == len(files) and not doc["BRANCH-ONLY"]
     ran.clear()
@@ -247,8 +249,11 @@ def test_a_result_without_every_reach_field_records_none():
 
 
 def test_the_probes_own_digest_is_part_of_every_key():
+    """The interpreter, the probe and the file that makes child processes run the probe: a change to
+    any of them is another run, so each is part of every key."""
     settings = engine.Settings(PY, POLICY)
-    assert settings.python_digest.endswith(":" + cache.file_digest(str(engine.PROBE)))
+    assert settings.python_digest.split(":")[1:] == [cache.file_digest(str(engine.PROBE)),
+                                                      cache.file_digest(str(engine.PROBE_CHILD))]
 
 
 
