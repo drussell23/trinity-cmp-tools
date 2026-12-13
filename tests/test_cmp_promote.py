@@ -4,6 +4,9 @@ import json, os, subprocess, sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cleanroom_stub  # noqa: E402
+from cleanroom_stub import ROOM  # noqa: E402
 from cmp import cache, engine, governor, graph, profiles, promote, reuse, sizer
 
 PY = sys.executable
@@ -56,7 +59,7 @@ def world(tmp_path, monkeypatch):
         Path(job["out"]).mkdir(exist_ok=True)
         Path(job["out"], "records.jsonl").write_text("")
         gov = governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None))
-        run = engine.Run(engine.Settings(PY, POLICY, rules, "off"), [job], gov, tmp_path / "profiles.json", None)
+        run = engine.Run(engine.Settings(PY, POLICY, rules, "off", cleanroom=ROOM), [job], gov, tmp_path / "profiles.json", None)
         run.load()
         run.loop()
         rc = engine.report(run)
@@ -177,7 +180,7 @@ def test_without_rules_main_is_exact_or_fresh_and_an_anchor_never_carries(world)
            "list": str(tmp / "list.txt"), "out": str(tmp / "out_anchor")}
     Path(job["out"]).mkdir()
     Path(job["out"], "records.jsonl").write_text("")
-    run = engine.Run(engine.Settings(PY, POLICY, RULES, ""), [job], governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None)),
+    run = engine.Run(engine.Settings(PY, POLICY, RULES, "", cleanroom=ROOM), [job], governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None)),
                      tmp / "profiles.json", None)
     run.load()
     run.loop()
@@ -271,13 +274,12 @@ def test_a_record_that_was_not_clean_or_lacks_its_footprint_is_left_for_main_to_
 def test_the_promote_command_refuses_with_70_and_promotes_with_0(world, capsys):
     tmp, base, branch, go = world
     run, rc, doc = go("pr")
-    import yaml
     for tree in base:
-        commit(tree, {sizer.POLICY_PATH: yaml.safe_dump({"comparison": POLICY})})
+        commit(tree, cleanroom_stub.files(POLICY))
     argv = ["--out", str(tmp / "out_pr"), "--tree", base[0], "--python", PY, "--profiles", str(tmp / "profiles.json")]
     assert promote.main(argv) == engine.INVALID and "REFUSED" in capsys.readouterr().err
     for tree in branch:
-        commit(tree, {sizer.POLICY_PATH: yaml.safe_dump({"comparison": POLICY})})
+        commit(tree, cleanroom_stub.files(POLICY))
     run, rc, doc = go("pr")
     merged(base, branch)
     capsys.readouterr()

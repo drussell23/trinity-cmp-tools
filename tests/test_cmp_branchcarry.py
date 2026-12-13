@@ -4,6 +4,8 @@ import json, os, sys
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cleanroom_stub import ROOM  # noqa: E402
 from cmp import engine, governor
 from test_cmp_promote import POLICY, PY, RULES, commit, git, world  # noqa: F401  (world is the shared fixture)
 
@@ -15,7 +17,7 @@ def rerun(tmp, base, branch, name, branch_from, rules=RULES):
     Path(job["out"]).mkdir(exist_ok=True)
     Path(job["out"], "records.jsonl").write_text("")
     gov = governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None))
-    run = engine.Run(engine.Settings(PY, POLICY, rules, "off"), [job], gov, tmp / "profiles.json", None)
+    run = engine.Run(engine.Settings(PY, POLICY, rules, "off", cleanroom=ROOM), [job], gov, tmp / "profiles.json", None)
     run.load()
     run.loop()
     rc = engine.report(run)

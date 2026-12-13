@@ -2,6 +2,8 @@ import json, os, subprocess, sys
 from pathlib import Path
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cleanroom_stub import ROOM  # noqa: E402
 from cmp import cache, engine, governor, graph, profiles, schedule
 
 PY = sys.executable
@@ -49,7 +51,7 @@ def world(tmp_path, monkeypatch):
         for j in jobs:
             Path(j["out"]).mkdir(exist_ok=True); Path(j["out"], "records.jsonl").write_text("")
         gov = governor.Governor(governor.Limits.of(policy), lambda: governor.machine(None))
-        run = engine.Run(engine.Settings(PY, policy), jobs, gov, tmp_path / "profiles.json", None)
+        run = engine.Run(engine.Settings(PY, policy, cleanroom=ROOM), jobs, gov, tmp_path / "profiles.json", None)
         run.load(); run.loop(); return run, engine.report(run)
     return tmp_path, job, go, files
 
@@ -137,7 +139,7 @@ def test_a_job_that_did_not_run_every_file_is_invalid(world, monkeypatch):
     for jj in [j]:
         Path(jj["out"]).mkdir(exist_ok=True); Path(jj["out"], "records.jsonl").write_text("")
     gov = governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None))
-    run = engine.Run(engine.Settings(PY, POLICY), [j], gov, tmp / "profiles.json", None)
+    run = engine.Run(engine.Settings(PY, POLICY, cleanroom=ROOM), [j], gov, tmp / "profiles.json", None)
     run.load(); run.pool.waiting.pop(); run.loop()
     assert engine.report(run) == 70 and json.loads(Path(j["out"], "verdict.json").read_text())["valid"] is False
 
@@ -146,7 +148,7 @@ def test_a_run_starts_from_the_profiles_already_kept(world):
     tmp, job, go, files = world
     profiles.put(tmp / "profiles.json", "tests/test_ok.py", {"duration_s": 42.0, "rss_mb": 7.0})
     gov = governor.Governor(governor.Limits.of(POLICY), lambda: governor.machine(None))
-    run = engine.Run(engine.Settings(PY, POLICY), [job("a")], gov, tmp / "profiles.json", None)
+    run = engine.Run(engine.Settings(PY, POLICY, cleanroom=ROOM), [job("a")], gov, tmp / "profiles.json", None)
     assert run.profiles["tests/test_ok.py"] == {"duration_s": 42.0, "rss_mb": 7.0}   # the scheduler sizes from these
 
 
@@ -163,7 +165,7 @@ def test_a_changed_base_tree_is_refused_and_another_tree_is_another_key(world):
 def test_a_file_over_its_cap_is_a_timeout_and_its_group_is_gone(world):
     tmp, job, go, files = world
     (tmp / "branch" / "tests/test_hang.py").write_text("import time\ndef test_h():\n    time.sleep(60)\n")
-    result = engine.run_once(engine.Settings(PY, {**POLICY, "file_cap_s": 1.5}), str(tmp / "branch"), "tests/test_hang.py")
+    result = engine.run_once(engine.Settings(PY, {**POLICY, "file_cap_s": 1.5}, cleanroom=ROOM), str(tmp / "branch"), "tests/test_hang.py")
     assert result["failures"] == ["TIMEOUT tests/test_hang.py"] and result["summary"] == "FILE_TIMEOUT" and result["duration_s"] < 20
 
 
@@ -178,10 +180,10 @@ def test_the_run_records_what_the_scheduler_needs(world):
 
 def test_the_policy_must_name_every_worker_setting():
     for name in ("file_cap_s", "test_timeout_s", "claim_poll_s", "thread_caps", "disabled_plugins"):
-        with pytest.raises(ValueError, match=name): engine.Settings(PY, {k: v for k, v in POLICY.items() if k != name})
-    s = engine.Settings(PY, {**POLICY, "disabled_plugins": ["xyz"]})
+        with pytest.raises(ValueError, match=name): engine.Settings(PY, {k: v for k, v in POLICY.items() if k != name}, cleanroom=ROOM)
+    s = engine.Settings(PY, {**POLICY, "disabled_plugins": ["xyz"]}, cleanroom=ROOM)
     assert s.args[-2:] == ["-p", "no:xyz"] and "--timeout=30" in s.args
-    assert s.key("t", "f", {"A": "1"}) != s.key("t", "f", {}) != engine.Settings(PY, POLICY).key("t", "f", {})
+    assert s.key("t", "f", {"A": "1"}) != s.key("t", "f", {}) != engine.Settings(PY, POLICY, cleanroom=ROOM).key("t", "f", {})
 
 
 def test_no_two_workers_share_a_tree_and_the_pool_is_no_wider_than_the_trees(world, monkeypatch):
@@ -251,9 +253,10 @@ def test_a_result_without_every_reach_field_records_none():
 def test_the_probes_own_digest_is_part_of_every_key():
     """The interpreter, the probe and the file that makes child processes run the probe: a change to
     any of them is another run, so each is part of every key."""
-    settings = engine.Settings(PY, POLICY)
+    settings = engine.Settings(PY, POLICY, cleanroom=ROOM)
     assert settings.python_digest.split(":")[1:] == [cache.file_digest(str(engine.PROBE)),
-                                                      cache.file_digest(str(engine.PROBE_CHILD))]
+                                                      cache.file_digest(str(engine.PROBE_CHILD)),
+                                                      f"cleanroom={ROOM.digest}"]
 
 
 
@@ -356,6 +359,6 @@ def test_counted_errors_that_no_line_names_are_unlisted():
 
 def test_a_verdicts_key_parts_name_its_thread_caps():
     """A result run under one set of thread caps does not stand for a run under another."""
-    one = engine.Settings(PY, POLICY).key_parts()
-    two = engine.Settings(PY, {**POLICY, "thread_caps": {"OMP_NUM_THREADS": 2}}).key_parts()
+    one = engine.Settings(PY, POLICY, cleanroom=ROOM).key_parts()
+    two = engine.Settings(PY, {**POLICY, "thread_caps": {"OMP_NUM_THREADS": 2}}, cleanroom=ROOM).key_parts()
     assert one != two and one[:3] == two[:3]

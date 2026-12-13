@@ -356,7 +356,7 @@ def _record(args: argparse.Namespace) -> int:
     doc = yaml.safe_load(Path(args.policy).read_text()) or {}
     try:
         engine.tree_id(args.tree)
-        settings = engine.Settings(args.python, doc["comparison"])
+        settings = engine.settings_of(args.python, args.policy, doc)
         files = [line.strip() for line in Path(args.list).read_text().splitlines() if line.strip()]
         said = record_tree(args.tree, files, settings, rules_of(doc)[0])
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:

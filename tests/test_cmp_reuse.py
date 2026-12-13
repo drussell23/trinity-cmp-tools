@@ -4,6 +4,9 @@ from pathlib import Path
 import pytest
 import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cleanroom_stub  # noqa: E402
+from cleanroom_stub import ROOM  # noqa: E402
 from cmp import cache, engine, graph, reuse, sizer
 
 P = sizer.POLICY_PATH
@@ -347,7 +350,7 @@ def test_notes_count_each_kind_and_why_main_ran(root):
 # ------------------------------------------------------------------ recording a main tree's existing entries
 def test_record_points_lineages_at_a_trees_entries_and_skips_the_rest(root, tmp_path):
     settings = engine.Settings(sys.executable, {"file_cap_s": 1, "test_timeout_s": 1, "claim_poll_s": 1,
-                                                "thread_caps": {}, "disabled_plugins": []})
+                                                "thread_caps": {}, "disabled_plugins": []}, cleanroom=ROOM)
     snap = reuse.Snapshot(str(root))
     cache.put(settings.key(snap.tree_id, PLAIN, {}), entry())
     said = reuse.record_tree(str(root), [PLAIN, USES_B], settings, rules())
@@ -359,9 +362,9 @@ def test_record_points_lineages_at_a_trees_entries_and_skips_the_rest(root, tmp_
 def test_the_record_command_refuses_an_unclean_tree(root, tmp_path, capsys):
     (tmp_path / "list.txt").write_text(PLAIN + "\n")
     (root / "backend/far/unrelated.py").write_text("dirty\n")
-    policy = tmp_path / "p.yaml"
-    policy.write_text(yaml.safe_dump({"comparison": {"file_cap_s": 1, "test_timeout_s": 1, "claim_poll_s": 1,
-                                                     "thread_caps": {}, "disabled_plugins": []}}))
+    room = cleanroom_stub.make(tmp_path / "room", {"file_cap_s": 1, "test_timeout_s": 1, "claim_poll_s": 1,
+                                                   "thread_caps": {}, "disabled_plugins": []})
+    policy = room.policy_file
     args = ["record", "--tree", str(root), "--list", str(tmp_path / "list.txt"), "--policy", str(policy), "--python", sys.executable]
     assert reuse.main(args) == reuse.INVALID and "uncommitted" in capsys.readouterr().err
     git(root, "checkout", "--", ".")

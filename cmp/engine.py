@@ -46,7 +46,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import cache, governor, profiles, reuse, schedule, branchcarry
+from . import cache, governor, profiles, reuse, schedule, sizer, branchcarry
 from . import lines as lines_rule
 
 HERE = Path(__file__).resolve().parent
@@ -61,11 +61,67 @@ PROBE = HERE / "plugin" / "cmp_probe.py"
 PROBE_CHILD = HERE / "plugin" / "child" / "sitecustomize.py"     # how the probe follows child processes
 
 
+class Cleanroom:
+    """How every test file of a comparison starts: main's launcher (``scripts/ci/cleanroom.py``)
+    with main's environment declaration (``ci.runtime_env``), for both sides alike, from an empty
+    environment. Its identity (the launcher's bytes and the declaration) is part of every cache
+    key, so a result from another environment is never taken for this one."""
+
+    LAUNCHER = "scripts/ci/cleanroom.py"
+    NATIVE_CACHE = "from backend.core import native_build as n; print(n.cache_root())"
+
+    def __init__(self, policy_file: str, doc: Dict[str, Any], native_cache: str) -> None:
+        self.policy_file = str(Path(policy_file).resolve())
+        self.tree = tree = policy_tree(self.policy_file)
+        launcher = Path(tree, self.LAUNCHER) if tree else None
+        declared = (doc.get("ci") or {}).get("runtime_env")
+        if launcher is None or not launcher.is_file() or not isinstance(declared, dict):
+            raise ValueError(f"no cleanroom: {policy_file} must sit in a tree with {self.LAUNCHER} and declare ci.runtime_env")
+        self.native_cache = native_cache
+        self.digest = hashlib.sha256(json.dumps([cache.file_digest(str(launcher)), declared], sort_keys=True).encode()).hexdigest()
+
+    NATIVE_BUILDER = "backend/core/native_build.py"
+
+    @classmethod
+    def of(cls, policy_file: str, doc: Dict[str, Any], python: str) -> "Cleanroom":
+        """The cleanroom of *policy_file*'s tree. A tree with a native builder is asked once where its
+        products are cached (a fresh HOME would otherwise hide them); one without has none to keep."""
+        tree = policy_tree(str(Path(policy_file).resolve()))
+        if not tree or not Path(tree, cls.NATIVE_BUILDER).is_file():
+            return cls(policy_file, doc, "")
+        done = subprocess.run([python, "-c", cls.NATIVE_CACHE], cwd=tree, capture_output=True, text=True, timeout=120)
+        found = done.stdout.strip() if done.returncode == 0 else ""
+        if not found:
+            raise ValueError(f"no cleanroom: {tree} has a native builder that could not say where its products are cached")
+        return cls(policy_file, doc, found)
+
+    def command(self, python: str, scratch: str, tree: str, capped: bool, argv: Sequence[str]) -> List[str]:
+        """The launcher's command line for *argv* in *tree*."""
+        flags = [] if capped else ["--uncapped"]
+        return [python, "-m", "scripts.ci.cleanroom", "--scratch", scratch, "--policy", self.policy_file,
+                "--cwd", str(Path(tree).resolve()), *flags, "--", *argv]
+
+    def caller_env(self, probe: str) -> Dict[str, str]:
+        """What this engine hands the launcher: its own environment plus what a run adds. The
+        launcher's declaration is the one filter; nothing else of this one reaches a test."""
+        added = {"PYTHONPATH": str(HERE / "plugin"), "CMP_PROBE_OUT": probe}
+        if self.native_cache:
+            added["JARVIS_NATIVE_CACHE_DIR"] = self.native_cache
+        return {**os.environ, **added}
+
+
+def policy_tree(policy_file: str) -> str:
+    """The tree *policy_file* is the policy of ('' when it is not at the policy's place in one)."""
+    resolved = str(Path(policy_file).resolve())
+    suffix = "/" + sizer.POLICY_PATH
+    return resolved[: -len(suffix)] if resolved.endswith(suffix) else ""
+
+
 class Settings:
     """What every run shares: the interpreter, the policy's worker settings, the cache key parts."""
 
     def __init__(self, python: str, policy: Dict[str, Any], rules: Optional[Dict[str, Any]] = None,
-                 rules_off: str = "carrying is off: no cmp_cache rules were given") -> None:
+                 rules_off: str = "carrying is off: no cmp_cache rules were given", *, cleanroom: Cleanroom) -> None:
         self.rules, self.rules_off = rules, "" if rules else rules_off
         for name in ("file_cap_s", "test_timeout_s", "claim_poll_s", "thread_caps", "disabled_plugins"):
             if name not in policy:
@@ -75,7 +131,9 @@ class Settings:
         self.args = ["-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
                      f"--timeout={int(policy['test_timeout_s'])}", "-p", "cmp_probe",
                      *[part for name in policy["disabled_plugins"] for part in ("-p", f"no:{name}")]]
-        self.python_digest = ":".join(cache.file_digest(str(path)) for path in (python, PROBE, PROBE_CHILD))
+        self.cleanroom = cleanroom
+        self.python_digest = ":".join([*(cache.file_digest(str(path)) for path in (python, PROBE, PROBE_CHILD)),
+                                       f"cleanroom={cleanroom.digest}"])
         self.packages = cache.packages_digest(python)
 
     def key_parts(self) -> List[Any]:
@@ -96,6 +154,13 @@ class Settings:
         except OSError:
             marked = False
         return {} if marked else self.caps
+
+
+def settings_of(python: str, policy_file: str, doc: Dict[str, Any], rules: Optional[Dict[str, Any]] = None,
+                off: str = "carrying is off: no cmp_cache rules were given") -> Settings:
+    """The settings every tool runs a comparison's files with: *doc*'s comparison section and the
+    cleanroom of *policy_file*'s tree. Raises ValueError (or KeyError) when either is missing."""
+    return Settings(python, doc["comparison"], rules, off, cleanroom=Cleanroom.of(policy_file, doc, python))
 
 
 def base_commit(tree: str) -> str:
@@ -159,11 +224,12 @@ def run_once(settings: Settings, tree: str, file: str) -> Dict[str, Any]:
     caps = settings.caps_for(tree, file)
     with tempfile.TemporaryDirectory(prefix="cmp-run-") as scratch:
         out, probe = Path(scratch, "out.txt"), Path(scratch, "probe.json")
-        env = {**os.environ, **caps, "CMP_PROBE_OUT": str(probe),
-               "PYTHONPATH": os.pathsep.join(filter(None, [str(HERE / "plugin"), os.environ.get("PYTHONPATH", "")]))}
+        room = settings.cleanroom
+        command = room.command(settings.python, str(Path(scratch, "env")), tree, bool(caps),
+                               [settings.python, *settings.args, file])
         began = time.monotonic()
         with open(out, "wb") as sink:
-            child = subprocess.Popen([settings.python, *settings.args, file], cwd=tree, env=env, stdout=sink,
+            child = subprocess.Popen(command, cwd=room.tree, env=room.caller_env(str(probe)), stdout=sink,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
             timer = threading.Timer(float(settings.policy["file_cap_s"]), _kill_group, [child.pid])
             timer.start()
@@ -517,7 +583,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             Path(job["out"]).mkdir(parents=True, exist_ok=True)
             Path(job["out"], "records.jsonl").write_text("")
         backend = governor.load_backend(jobs[0]["base_trees"][0])
-        run = Run(Settings(args.python, policy, rules, off), jobs, governor.Governor(governor.Limits.of(policy), lambda: governor.machine(backend)),
+        run = Run(settings_of(args.python, args.policy, doc, rules, off), jobs, governor.Governor(governor.Limits.of(policy), lambda: governor.machine(backend)),
                   Path(args.profiles), backend)
         run.load()
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:

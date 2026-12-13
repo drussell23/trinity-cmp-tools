@@ -109,7 +109,7 @@ def test_the_command_line_says_current_or_stale_with_its_exit(world, capsys, mon
     advance(base, {"notes/plan.md": "x\n"})
     capsys.readouterr()                                   # the comparison's own output
     monkeypatch.setattr(current, "judge", lambda out, tree, settings, rules: (True, ["fine"]))
-    monkeypatch.setattr(engine, "Settings", lambda python, policy, *rest: run.settings)
+    monkeypatch.setattr(engine, "settings_of", lambda python, policy_file, doc, *rest: run.settings)
     (Path(base[0]) / "backend/core/ouroboros/governance").mkdir(parents=True, exist_ok=True)
     (Path(base[0]) / current.sizer.POLICY_PATH).write_text("comparison: {}\n")
     assert current.main(["--out", str(tmp / "out_pr"), "--tree", base[0], "--python", sys.executable]) == 0

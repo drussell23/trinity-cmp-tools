@@ -190,9 +190,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     import yaml
     try:
-        doc = yaml.safe_load(Path(args.tree, sizer.POLICY_PATH).read_text()) or {}
+        policy_file = str(Path(args.tree, sizer.POLICY_PATH))
+        doc = yaml.safe_load(Path(policy_file).read_text()) or {}
         rules, _ = reuse.rules_of(doc)
-        current, reasons = judge(Path(args.out), args.tree, engine.Settings(args.python, doc["comparison"]), rules)
+        current, reasons = judge(Path(args.out), args.tree, engine.settings_of(args.python, policy_file, doc), rules)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:
         print(f"UNDECIDED: {exc}", file=sys.stderr)
         return INVALID
